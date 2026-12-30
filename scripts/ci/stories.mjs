@@ -10,6 +10,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const ROOT = "dev/shared";
 const TEST_ROOT = `${ROOT}/Test/`;
 const OUT = path.join(REPO, "build", "stories");
+// comes with studio, like the scroll bar's textures. a runner has no studio, so it can't have these
+const STUDIO_FILE = "rbxasset://";
 // each one holds a renderer of its own
 const JOBS = Math.min(8, Math.max(1, Math.floor(availableParallelism() / 2)));
 
@@ -37,7 +39,8 @@ function sweep() {
 // what the sweep's own verdict leaves out: it takes a viewport frame that wasn't drawn for a clean one
 function findProblems(story, record) {
 	if (!record) return { problems: ["it was never opened"], passed: 0 };
-	const problems = [...record.errors, ...record.renderErrors, ...record.missingImages, ...record.missingFonts];
+	const missingImages = record.missingImages.filter((image) => !String(image?.message ?? image).startsWith(STUDIO_FILE));
+	const problems = [...record.errors, ...record.renderErrors, ...missingImages, ...record.missingFonts];
 	if (record.failure) problems.unshift(record.failure);
 
 	let passed = 0;
