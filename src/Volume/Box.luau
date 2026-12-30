@@ -2,119 +2,87 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
 local Face = require(script.Parent.Parent.Face)
-local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
-local Util = require(script.Parent.Parent.Util)
 local InstanceCache = require(script.Parent.Parent.InstanceCache)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
+local Util = require(script.Parent.Parent.Util)
+local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
 -- Types
 export type BoxVolume = VolumeUtil.BoxVolume
 -- Constants
 local CONSTANTS = require(script.Parent.Parent.CONSTANTS)
+-- where the corners are, in halves of its size
+local CORNERS = {
+	Vector3.new(1, 1, 1),
+	Vector3.new(-1, 1, 1),
+	Vector3.new(-1, -1, 1),
+	Vector3.new(-1, -1, -1),
+	Vector3.new(1, -1, -1),
+	Vector3.new(1, 1, -1),
+	Vector3.new(1, -1, 1),
+	Vector3.new(-1, 1, -1),
+}
+-- which corners have an edge between them: those that differ along one axis
+local EDGES = {
+	-- along z
+	{ 1, 6 },
+	{ 7, 5 },
+	{ 2, 8 },
+	{ 3, 4 },
+	-- along x
+	{ 1, 2 },
+	{ 6, 8 },
+	{ 7, 3 },
+	{ 5, 4 },
+	-- along y
+	{ 1, 7 },
+	{ 6, 5 },
+	{ 2, 3 },
+	{ 8, 4 },
+}
 -- Variables
 -- References
 -- Private Functions
+-- named + turned as a part has them, with the normal outwards
+local function newFace(cf: CFrame, size: Vector3, normalId: Enum.NormalId): Face.RectangleFace
+	local normal = Vector3.FromNormalId(normalId)
+	local up = if normal.Y == 0 then Vector3.yAxis else Vector3.zAxis
+	local right = normal:Cross(up)
+	return Face.Rectangle.new(
+		cf * CFrame.lookAlong(normal * size / 2, normal, up),
+		math.abs(size:Dot(up)),
+		math.abs(size:Dot(right))
+	)
+end
 -- Class
 local Box = {}
 
 function Box.new(cf: CFrame, size: Vector3): BoxVolume
-	local function toVertex(p: Vector3) return Point.Vertex.new(p, (p - cf.Position).Unit) end
+	local vertices: { Point.VertexPoint } = {}
+	for i, corner in CORNERS do
+		local position = cf:PointToWorldSpace(corner * size / 2)
+		vertices[i] = Point.Vertex.new(position, (position - cf.Position).Unit)
+	end
 
-	local xyz = cf:PointToWorldSpace(size * 0.5 * Vector3.new(1, 1, 1))
-	local Xyz = cf:PointToWorldSpace(size * 0.5 * Vector3.new(-1, 1, 1))
-	local XYz = cf:PointToWorldSpace(size * 0.5 * Vector3.new(-1, -1, 1))
-	local XYZ = cf:PointToWorldSpace(size * 0.5 * Vector3.new(-1, -1, -1))
-	local xYZ = cf:PointToWorldSpace(size * 0.5 * Vector3.new(1, -1, -1))
-	local xyZ = cf:PointToWorldSpace(size * 0.5 * Vector3.new(1, 1, -1))
-	local xYz = cf:PointToWorldSpace(size * 0.5 * Vector3.new(1, -1, 1))
-	local XyZ = cf:PointToWorldSpace(size * 0.5 * Vector3.new(-1, 1, -1))
+	local edges: { Line.StraightLine } = {}
+	for i, edge in EDGES do
+		edges[i] = Line.Straight.new(vertices[edge[1]], vertices[edge[2]])
+	end
 
-	local p_xyz = toVertex(xyz)
-	local p_Xyz = toVertex(Xyz)
-	local p_XYz = toVertex(XYz)
-	local p_XYZ = toVertex(XYZ)
-	local p_xYZ = toVertex(xYZ)
-	local p_xyZ = toVertex(xyZ)
-	local p_xYz = toVertex(xYz)
-	local p_XyZ = toVertex(XyZ)
-
-	local l_xy = Line.Straight.new(p_xyz, p_xyZ)
-	local l_xY = Line.Straight.new(p_xYz, p_xYZ)
-	local l_Xy = Line.Straight.new(p_Xyz, p_XyZ)
-	local l_XY = Line.Straight.new(p_XYz, p_XYZ)
-
-	local l_yz = Line.Straight.new(p_xyz, p_Xyz)
-	local l_yZ = Line.Straight.new(p_xyz, p_XyZ)
-	local l_Yz = Line.Straight.new(p_xYz, p_XYz)
-	local l_YZ = Line.Straight.new(p_xYZ, p_XYZ)
-
-	local l_xz = Line.Straight.new(p_xyz, p_xYz)
-	local l_xZ = Line.Straight.new(p_xyZ, p_xYZ)
-	local l_Xz = Line.Straight.new(p_Xyz, p_XYz)
-	local l_XZ = Line.Straight.new(p_XyZ, p_XYZ)
+	local faces: { [Enum.NormalId]: Face.RectangleFace } = {}
+	for _, normalId in Enum.NormalId:GetEnumItems() do
+		faces[normalId] = newFace(cf, size, normalId)
+	end
 
 	local out: BoxVolume = {
 		Type = "Box" :: "Box",
-		Id = Util.cantorPair(Util.cantorCFrame(cf), Util.cantorV3((size / CONSTANTS.FUZZY_EQ.LENGTH):Floor())),
+		Id = Util.hashPair(Util.hashCFrame(cf), Util.hashV3(size, CONSTANTS.FUZZY_EQ.LENGTH)),
 		Center = cf,
 		Size = size,
-		Vertices = {
-			p_xyz,
-			p_Xyz,
-			p_XYz,
-			p_XYZ,
-			p_xYZ,
-			p_xyZ,
-			p_xYz,
-			p_XyZ,
-		},
-		Edges = {
-			l_xy,
-			l_xY,
-			l_Xy,
-			l_XY,
-			l_yz,
-			l_yZ,
-			l_Yz,
-			l_YZ,
-			l_xz,
-			l_xZ,
-			l_Xz,
-			l_XZ,
-		},
-		Faces = {
-			[Enum.NormalId.Front] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(Vector3.zAxis * size / 2), cf.RightVector, cf.UpVector),
-				size.Y,
-				size.X
-			),
-			[Enum.NormalId.Back] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(-Vector3.zAxis * size / 2), cf.RightVector, cf.UpVector),
-				size.Y,
-				size.X
-			),
-			[Enum.NormalId.Right] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(Vector3.xAxis * size / 2), -cf.LookVector, cf.UpVector),
-				size.Y,
-				size.Z
-			),
-			[Enum.NormalId.Left] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(-Vector3.xAxis * size / 2), -cf.LookVector, cf.UpVector),
-				size.Y,
-				size.Z
-			),
-			[Enum.NormalId.Top] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(Vector3.yAxis * size / 2), cf.RightVector, -cf.LookVector),
-				size.Z,
-				size.X
-			),
-			[Enum.NormalId.Bottom] = Face.Rectangle.new(
-				CFrame.fromMatrix(cf:PointToWorldSpace(-Vector3.yAxis * size / 2), cf.RightVector, -cf.LookVector),
-				size.Z,
-				size.X
-			),
-		} :: { [Enum.NormalId]: Face.RectangleFace },
+		Vertices = vertices,
+		Edges = edges,
+		Faces = faces,
 	}
 	table.freeze(out)
 	table.freeze(out.Vertices)
@@ -123,13 +91,17 @@ function Box.new(cf: CFrame, size: Vector3): BoxVolume
 	return out :: BoxVolume
 end
 
-function Box.vertices(volume: BoxVolume): { Point.VertexPoint } return table.clone(volume.Vertices) end
+function Box.vertices(volume: BoxVolume): { Point.VertexPoint }
+	return table.clone(volume.Vertices)
+end
 
-function Box.edges(volume: BoxVolume): { Line.StraightLine } return table.clone(volume.Edges) end
+function Box.edges(volume: BoxVolume): { Line.StraightLine }
+	return table.clone(volume.Edges)
+end
 
 function Box.faces(volume: BoxVolume): { Face.RectangleFace }
 	local out = table.create(6) :: { Face.RectangleFace }
-	for k, v in volume.Faces do
+	for _, v in volume.Faces do
 		table.insert(out, v)
 	end
 	return out
@@ -139,7 +111,7 @@ function Box.fill(volume: BoxVolume, thickness: number?): VolumeUtil.FillResult
 	if thickness then
 		local parts: { BasePart } = table.create(6) :: { BasePart }
 		local cfs: { CFrame } = table.create(6) :: { CFrame }
-		for k, v in volume.Faces do
+		for _, v in volume.Faces do
 			local res = Face.Rectangle.fill(v, thickness)
 			Util.join(parts, res.Parts)
 			Util.join(cfs, res.CFrames)
@@ -158,16 +130,22 @@ function Box.fill(volume: BoxVolume, thickness: number?): VolumeUtil.FillResult
 	end
 end
 
-function Box.cframe(volume: BoxVolume): CFrame return volume.Center end
+function Box.cframe(volume: BoxVolume): CFrame
+	return volume.Center
+end
 
-function Box.hash(volume: BoxVolume): string return `VB{volume.Id}` end
+function Box.hash(volume: BoxVolume): string
+	return `VB{volume.Id}`
+end
 
-function Box.magnitude(volume: BoxVolume): number return volume.Size.X * volume.Size.Y * volume.Size.Z end
+function Box.magnitude(volume: BoxVolume): number
+	return volume.Size.X * volume.Size.Y * volume.Size.Z
+end
 
 function Box.debug(volume: BoxVolume): { Instance }
 	local out: { Instance } = {}
 
-	for i, face in Box.faces(volume) do
+	for _, face in Box.faces(volume) do
 		Util.join(out, Face.Any.debug(face))
 	end
 

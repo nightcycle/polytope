@@ -2,8 +2,8 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
 local LineUtil = require(script.Parent.Parent.LineUtil)
+local Point = require(script.Parent.Parent.Point)
 local Util = require(script.Parent.Parent.Util)
 -- Types
 export type QuadraticBezierLine = LineUtil.QuadraticBezierLine
@@ -21,7 +21,7 @@ function QuadraticBezier.new(
 ): QuadraticBezierLine
 	local out = {
 		Type = "QuadraticBezier" :: "QuadraticBezier",
-		Id = Util.cantorPair(Util.cantorPairUnordered(p1.Id, p2.Id), intersection.Id),
+		Id = Util.hashPair(Util.hashPairUnordered(p1.Id, p2.Id), intersection.Id),
 		P1 = p1,
 		P2 = p2,
 		Intersection = intersection,
@@ -42,19 +42,23 @@ function QuadraticBezier.debug(line: QuadraticBezierLine): { Instance }
 	return out
 end
 
-function QuadraticBezier.hash(line: QuadraticBezierLine) return `LQ{line.Id}` end
+function QuadraticBezier.hash(line: QuadraticBezierLine)
+	return `LQ{line.Id}`
+end
 
 function QuadraticBezier.pointAt(line: QuadraticBezierLine, t: number): Vector3
+	t = math.clamp(t, 0, 1)
 	local u = 1 - t
 	return u * u * line.P1.Position + 2 * u * t * line.Intersection.Position + t * t * line.P2.Position
 end
 
 function QuadraticBezier.pointAtOffset(line: QuadraticBezierLine, offset: number): Vector3
 	local len = QuadraticBezier.magnitude(line)
-	return QuadraticBezier.pointAt(line, math.clamp(offset, 0, len) / len)
+	local p0, p1, p2 = line.P1.Position, line.Intersection.Position, line.P2.Position
+	return QuadraticBezier.pointAt(line, Util.getBezierAlpha(p0, p1, p2, math.clamp(offset, 0, len)))
 end
 
-function QuadraticBezier.intersection(a: QuadraticBezierLine, other: LineUtil.Line): Vector3?
+function QuadraticBezier.intersection(_a: QuadraticBezierLine, _other: LineUtil.Line): Vector3?
 	warn(`QuadraticBezier does not currently support intersection()`)
 	return nil
 end

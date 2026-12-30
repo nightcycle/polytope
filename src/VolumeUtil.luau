@@ -2,9 +2,9 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Point)
-local Line = require(script.Parent.Line)
 local Face = require(script.Parent.Face)
+local Line = require(script.Parent.Line)
+local Point = require(script.Parent.Point)
 -- Types
 export type BoxVolume = {
 	Type: "Box",

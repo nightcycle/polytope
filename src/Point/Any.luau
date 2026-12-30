@@ -2,8 +2,8 @@
 -- Services
 -- Packages
 -- Modules
-local PointUtil = require(script.Parent.Parent.PointUtil)
 local Basic = require(script.Parent.Basic)
+local PointUtil = require(script.Parent.Parent.PointUtil)
 local Rotated = require(script.Parent.Rotated)
 local Vertex = require(script.Parent.Vertex)
 -- Types
@@ -12,8 +12,10 @@ export type Point = PointUtil.Point
 -- Variables
 -- References
 -- Private Functions
-function toFirstCommonAncestor(a: Point, b: Point): (Point, Point)
-	if a.Type == b.Type then return a, b end
+local function toFirstCommonAncestor(a: Point, b: Point): (Point, Point)
+	if a.Type == b.Type then
+		return a, b
+	end
 	if a.Type == "Basic" then
 		return a, Basic.new(b.Position)
 	elseif b.Type == "Basic" then
@@ -33,13 +35,10 @@ local Any = {}
 
 function Any.hash(point: Point): string
 	if point.Type == "Basic" then
-		assert(point.Type == "Basic", `bad point type: {point.Type}`)
 		return Basic.hash(point)
 	elseif point.Type == "Vertex" then
-		assert(point.Type == "Vertex", `bad point type: {point.Type}`)
 		return Vertex.hash(point)
 	elseif point.Type == "Rotated" then
-		assert(point.Type == "Rotated", `bad point type: {point.Type}`)
 		return Rotated.hash(point)
 	else
 		error(`bad type: "{point.Type}"`)
@@ -89,7 +88,7 @@ function Any.addMeshVertex(point: Point, mesh: EditableMesh, origin: CFrame): nu
 	end
 end
 
-function Rotated.addMeshNormal(point: Point, mesh: EditableMesh, origin: CFrame): number?
+function Any.addMeshNormal(point: Point, mesh: EditableMesh, origin: CFrame): number?
 	if point.Type == "Basic" then
 		return nil
 	elseif point.Type == "Vertex" then

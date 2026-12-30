@@ -4,9 +4,9 @@
 -- Modules
 local Any = require(script.Any)
 local Quad = require(script.Quad)
-local Triangle = require(script.Triangle)
 local Rectangle = require(script.Rectangle)
 local RegularNGon = require(script.RegularNGon)
+local Triangle = require(script.Triangle)
 -- Types
 export type Face = Any.Face
 export type RectangleFace = Rectangle.RectangleFace

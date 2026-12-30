@@ -12,12 +12,14 @@ local Util = {}
 
 function Util.lock(inst: Instance | { Instance }, isLocked: boolean)
 	if type(inst) == "table" then
-		for i, v in inst do
+		for _, v in inst do
 			Util.lock(v, isLocked)
 		end
 	else
-		if inst:IsA("BasePart") then inst.Locked = isLocked end
-		for i, v in inst:GetChildren() do
+		if inst:IsA("BasePart") then
+			inst.Locked = isLocked
+		end
+		for _, v in inst:GetChildren() do
 			Util.lock(v, isLocked)
 		end
 	end
@@ -27,7 +29,7 @@ type DebugInstFocus = "Part" | "Line" | "Point"
 
 function Util.transparency(inst: Instance | { Instance }, transparency: number, focus: DebugInstFocus?)
 	if type(inst) == "table" then
-		for i, v in inst do
+		for _, v in inst do
 			Util.transparency(v, transparency, focus)
 		end
 	else
@@ -49,14 +51,14 @@ function Util.transparency(inst: Instance | { Instance }, transparency: number, 
 				inst.Transparency = transparency
 			end
 		end
-		for i, v in inst:GetChildren() do
+		for _, v in inst:GetChildren() do
 			Util.transparency(v, transparency, focus)
 		end
 	end
 end
 function Util.color(inst: Instance | { Instance }, color: Color3, focus: DebugInstFocus?)
 	if type(inst) == "table" then
-		for i, v in inst do
+		for _, v in inst do
 			Util.color(v, color, focus)
 		end
 	else
@@ -78,7 +80,7 @@ function Util.color(inst: Instance | { Instance }, color: Color3, focus: DebugIn
 				inst.Color3 = color
 			end
 		end
-		for i, v in inst:GetChildren() do
+		for _, v in inst:GetChildren() do
 			Util.color(v, color, focus)
 		end
 	end

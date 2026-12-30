@@ -2,12 +2,11 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
 local FaceUtil = require(script.Parent.Parent.FaceUtil)
 local InstanceCache = require(script.Parent.Parent.InstanceCache)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
 local Util = require(script.Parent.Parent.Util)
-local Rectangle = require(script.Parent.Rectangle)
 -- Types
 export type TriangleFace = FaceUtil.TriangleFace
 -- Constants
@@ -15,13 +14,22 @@ local CONSTANTS = require(script.Parent.Parent.CONSTANTS)
 -- Variables
 -- References
 -- Private Functions
+-- which side the order of its vertices has in front
+local function getWoundNormal(face: TriangleFace): Vector3
+	return (face.P2.Position - face.P1.Position):Cross(face.P3.Position - face.P1.Position).Unit
+end
+
+-- whether that's the side the normals of its vertices are on
+local function isWoundToNormal(face: TriangleFace, woundNormal: Vector3): boolean
+	return woundNormal:Dot(face.P1.Normal + face.P2.Normal + face.P3.Normal) > 0
+end
 -- Class
 local Triangle = {}
 
 function Triangle.new(p1: Point.VertexPoint, p2: Point.VertexPoint, p3: Point.VertexPoint): TriangleFace
 	local face = {
 		Type = "Triangle" :: "Triangle",
-		Id = Util.cantor3PairUnordered(p1.Id, p2.Id, p3.Id),
+		Id = Util.hash3Unordered(p1.Id, p2.Id, p3.Id),
 		P1 = p1,
 		P2 = p2,
 		P3 = p3,
@@ -52,18 +60,17 @@ function Triangle.fill(face: TriangleFace, thickness: number?): FaceUtil.FillRes
 end
 
 function Triangle.normal(face: TriangleFace): Vector3
-	local avg = (face.P1.Normal + face.P2.Normal + face.P3.Normal) / 3
-	local fromPos = (face.P2.Position - face.P1.Position):Cross(face.P3.Position - face.P1.Position).Unit
-	if fromPos:Dot(avg) > 0 then
-		return fromPos
-	else
-		return -fromPos
-	end
+	local normal = getWoundNormal(face)
+	return if isWoundToNormal(face, normal) then normal else -normal
 end
 
-function Triangle.up(face: TriangleFace): Vector3 return FaceUtil.upFromNormal(Triangle.normal(face)) end
+function Triangle.up(face: TriangleFace): Vector3
+	return FaceUtil.upFromNormal(Triangle.normal(face))
+end
 
-function Triangle.right(face: TriangleFace): Vector3 return FaceUtil.rightFromNormal(Triangle.normal(face)) end
+function Triangle.right(face: TriangleFace): Vector3
+	return FaceUtil.rightFromNormal(Triangle.normal(face))
+end
 
 function Triangle.center(face: TriangleFace): Vector3
 	return (face.P1.Position + face.P2.Position + face.P3.Position) / 3
@@ -74,12 +81,19 @@ function Triangle.magnitude(face: TriangleFace): number
 end
 
 function Triangle.isWithin(face: TriangleFace, point: Vector3): boolean
-	local abc = Util.getTriangleArea(face.P1.Position, face.P2.Position, face.P3.Position)
-	local pbc = Util.getTriangleArea(point, face.P2.Position, face.P3.Position)
-	local abp = Util.getTriangleArea(face.P1.Position, face.P2.Position, point)
-	local apc = Util.getTriangleArea(face.P1.Position, point, face.P3.Position)
-
-	return math.abs(abc - (pbc + abp + apc)) < CONSTANTS.FUZZY_EQ.AREA
+	local normal = getWoundNormal(face)
+	if not (math.abs((point - face.P1.Position):Dot(normal)) <= CONSTANTS.FUZZY_EQ.LENGTH) then
+		return false
+	end
+	local vertices = Triangle.vertices(face)
+	for i, vertex in vertices do
+		local edge = vertices[i % 3 + 1].Position - vertex.Position
+		-- how far it's on the inner side of the edge
+		if edge.Unit:Cross(point - vertex.Position):Dot(normal) < -CONSTANTS.FUZZY_EQ.LENGTH then
+			return false
+		end
+	end
+	return true
 end
 
 function Triangle.fit(
@@ -88,17 +102,7 @@ function Triangle.fit(
 	up: Vector3?,
 	right: Vector3?
 ): FaceUtil.Face
-	local normal = Triangle.normal(face)
-	local center = Triangle.center(face)
-	up, right = FaceUtil.fixAdjNormals(normal, up or Triangle.up(face), right or Triangle.right(face))
-	assert(up and right, `bad normals`)
-	if containmentType == "Rectangle" then
-		local rectCF, width, height =
-			FaceUtil.getMaxRect(CFrame.fromMatrix(center, right, up), Triangle.vertices(face) :: { Point.Point })
-		return Rectangle.new(rectCF, height, width)
-	else
-		error(`unsupported containment type: "{containmentType}"`)
-	end
+	return FaceUtil.fit(Triangle.vertices(face) :: { Point.Point }, Triangle.normal(face), containmentType, up, right)
 end
 
 function Triangle.tile(
@@ -107,66 +111,13 @@ function Triangle.tile(
 	up: Vector3?,
 	right: Vector3?
 ): { FaceUtil.Face }
-	local normal = Triangle.normal(face)
-	up, right = FaceUtil.fixAdjNormals(normal, up or Triangle.up(face), right or Triangle.right(face))
-	assert(up and right, `bad normals`)
-	if format.Type == "Rows" then
-		if format.Direction == Enum.FillDirection.Horizontal then
-			local newFormat: FaceUtil.TileFormat = table.clone(format)
-			assert(newFormat.Type == "Rows", `bad type`)
-			newFormat.Direction = Enum.FillDirection.Vertical
-			return Triangle.tile(face, newFormat, right, up)
-		end
-		local maxRect = Triangle.fit(face, "Rectangle", up, right)
-		assert(maxRect.Type == "Rectangle", `bad maxRect`)
-		local edges = Triangle.edges(face)
-		return FaceUtil.tileRowsByStraightEdgeHits(maxRect, format, edges, normal, up, right) :: { FaceUtil.Face }
-	elseif format.Type == "Grid" then
-		local maxRect = Triangle.fit(face, "Rectangle", up, right)
-		assert(maxRect.Type == "Rectangle", `bad maxRect`)
-
-		assert(format.Type == "Grid", `expected "Grid", got "{format.Type}"`)
-		local columnWidth = FaceUtil.solveTileScale(format.Width, maxRect.Width)
-		if columnWidth <= 0 then
-			return {} -- done :D
-		end
-
-		local rowWidth = FaceUtil.solveTileScale(format.Height, maxRect.Height)
-		if rowWidth <= 0 then
-			return {} -- done :D
-		end
-
-		local columns = Triangle.tile(face, {
-			Type = "Rows",
-			Width = {
-				Type = "Length" :: "Length",
-				Value = columnWidth,
-			} :: FaceUtil.TileScale,
-			SnapTo = rowWidth,
-			Direction = Enum.FillDirection.Vertical,
-		}, up, right) :: { FaceUtil.RectangleFace }
-		local rows = Triangle.tile(face, {
-			Type = "Rows",
-			Width = {
-				Type = "Length" :: "Length",
-				Value = rowWidth,
-			} :: FaceUtil.TileScale,
-			SnapTo = columnWidth,
-			Direction = Enum.FillDirection.Horizontal,
-		}, up, right) :: { FaceUtil.RectangleFace }
-
-		local center = maxRect.Center.Position
-		local cf = CFrame.lookAlong(center, normal, up)
-		local out = {}
-
-		for i, solution in FaceUtil.gridFromRowsAndColumns(cf, columns, rows) do
-			table.insert(out, Rectangle.new(solution.CFrame, solution.Height, solution.Width))
-		end
-
-		return out
-	else
-		error(`unsupported format: "{format.Type}"`)
-	end
+	return FaceUtil.tile(
+			Triangle.vertices(face) :: { Point.Point },
+			Triangle.normal(face),
+			format,
+			up,
+			right
+		) :: { FaceUtil.Face }
 end
 
 function Triangle.edges(face: TriangleFace): { Line.StraightLine }
@@ -177,7 +128,9 @@ function Triangle.edges(face: TriangleFace): { Line.StraightLine }
 	}
 end
 
-function Triangle.hash(face: TriangleFace): string return `FT{face.Id}` end
+function Triangle.hash(face: TriangleFace): string
+	return `FT{face.Id}`
+end
 
 function Triangle.vertices(face: TriangleFace): { Point.VertexPoint }
 	return {
@@ -190,7 +143,7 @@ end
 function Triangle.setMeshFace(
 	face: TriangleFace,
 	mesh: EditableMesh,
-	origin: CFrame,
+	_origin: CFrame,
 	flatShade: boolean,
 	fId: number,
 	vId1: number,
@@ -200,24 +153,16 @@ function Triangle.setMeshFace(
 	nId2: number,
 	nId3: number
 ): number
-	local avg = (face.P1.Normal + face.P2.Normal + face.P3.Normal) / 3
-	local fromPos = (face.P2.Position - face.P1.Position):Cross(face.P3.Position - face.P1.Position).Unit
-	if fromPos:Dot(avg) > 0 then
-		mesh:SetFaceVertices(fId, { vId2, vId2, vId3 })
-		mesh:SetFaceNormals(fId, {
-			nId1,
-			if flatShade then nId1 else nId2,
-			if flatShade then nId1 else nId3,
-		})
-	else
-		mesh:SetFaceVertices(fId, { vId2, vId3, vId2 })
-		mesh:SetFaceNormals(fId, {
-			nId1,
-			if flatShade then nId1 else nId3,
-			if flatShade then nId1 else nId2,
-		})
+	if flatShade then
+		nId2, nId3 = nId1, nId1
 	end
-
+	if isWoundToNormal(face, getWoundNormal(face)) then
+		mesh:SetFaceVertices(fId, { vId1, vId2, vId3 })
+		mesh:SetFaceNormals(fId, { nId1, nId2, nId3 })
+	else
+		mesh:SetFaceVertices(fId, { vId1, vId3, vId2 })
+		mesh:SetFaceNormals(fId, { nId1, nId3, nId2 })
+	end
 	return fId
 end
 

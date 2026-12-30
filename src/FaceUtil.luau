@@ -1,10 +1,9 @@
 --!strict
 -- Services
 -- Packages
-local TableUtil = require(script.Parent.Parent.TableUtil)
 -- Modules
 local Point = require(script.Parent.Point)
-local Line = require(script.Parent.Line)
+local Util = require(script.Parent.Util)
 -- Types
 export type RectangleFace = {
 	Type: "Rectangle",
@@ -38,19 +37,12 @@ export type QuadFace = {
 }
 
 export type Face = RectangleFace | TriangleFace | RegularNGonFace | QuadFace
-export type DecorationConstructor = (origin: CFrame, scale: number) -> FillResult
-export type DecorationInfo = {
-	Scale: NumberRange?,
-	Rotation: NumberRange?,
-	Wobble: NumberRange?,
-	Translation: NumberRange?,
-}
-
+-- a count is how many rows or columns come out of it. a grid keeps only the cells that fit, so where the face narrows
+-- there are fewer
 export type TileScale =
 	{
 		Type: "Count",
 		Value: number,
-		RetryOnceIfNotExact: boolean?,
 	}
 	| {
 		Type: "Length",
@@ -76,240 +68,234 @@ export type FillResult = {
 	CFrames: { CFrame },
 }
 
+type Range = { Min: number, Max: number }
 -- Constants
 local CONSTANTS = require(script.Parent.CONSTANTS)
 -- Variables
 -- References
 -- Private Functions
+-- where an outline is crossed at x. nil where it's missed or only touched, + where it isn't convex + is crossed twice
+local function getRange(outline: { Vector2 }, x: number): Range?
+	local hits: { number } = {}
+	local function addHit(y: number)
+		for _, hit in hits do
+			if math.abs(hit - y) < CONSTANTS.FUZZY_EQ.LENGTH then
+				return
+			end
+		end
+		table.insert(hits, y)
+	end
+	for i, b in outline do
+		local a = outline[if i > 1 then i - 1 else #outline]
+		if x < math.min(a.X, b.X) - CONSTANTS.FUZZY_EQ.LENGTH or x > math.max(a.X, b.X) + CONSTANTS.FUZZY_EQ.LENGTH then
+			continue
+		end
+		if math.abs(b.X - a.X) < CONSTANTS.FUZZY_EQ.LENGTH then
+			addHit(a.Y)
+			addHit(b.Y)
+		else
+			addHit(a.Y + (b.Y - a.Y) * math.clamp((x - a.X) / (b.X - a.X), 0, 1))
+		end
+	end
+	if #hits ~= 2 then
+		return nil
+	end
+	return { Min = math.min(hits[1], hits[2]), Max = math.max(hits[1], hits[2]) }
+end
+
+-- the outline's range at each of the lines that cut its width in as many columns
+local function getRanges(outline: { Vector2 }, width: number, count: number): { Range | false }
+	local ranges: { Range | false } = {}
+	for i = 0, count do
+		ranges[i + 1] = getRange(outline, (i / count - 0.5) * width) or false
+	end
+	return ranges
+end
+
+-- what's inside along the whole of a column: a convex outline can't leave it between its two sides
+local function getColumn(ranges: { Range | false }, index: number): Range?
+	local left, right = ranges[index], ranges[index + 1]
+	if not left or not right then
+		return nil
+	end
+	local min, max = math.max(left.Min, right.Min), math.min(left.Max, right.Max)
+	return if max - min >= CONSTANTS.FUZZY_EQ.LENGTH then { Min = min, Max = max } else nil
+end
+
+-- how many columns the width has to be cut in. a corner holds none, so a count can take a few more than it asks for
+local function solveCount(outline: { Vector2 }, width: number, scale: TileScale): number
+	if scale.Value <= 0 then
+		return 0
+	end
+	if scale.Type == "Length" then
+		return math.floor(width / scale.Value + CONSTANTS.FUZZY_EQ.EPSILON)
+	end
+	local wanted = math.floor(scale.Value)
+	local best, bestFilled = 0, 0
+	for count = wanted, wanted * 2 + 2 do
+		local ranges = getRanges(outline, width, count)
+		local filled = 0
+		for i = 1, count do
+			if getColumn(ranges, i) then
+				filled += 1
+			end
+		end
+		if filled > bestFilled and filled <= wanted then
+			best, bestFilled = count, filled
+		end
+		if filled >= wanted then
+			break
+		end
+	end
+	return best
+end
 
 -- Class
-local Util = {}
-function Util.rightFromNormal(normal: Vector3): Vector3
-	if math.abs(Vector3.yAxis:Dot(normal)) == 1 then return Vector3.zAxis:Cross(-normal).Unit end
-	return Vector3.yAxis:Cross(-normal).Unit
+local FaceUtil = {}
+
+-- it looks along its normal, as every other face does
+function FaceUtil.newRectangle(center: CFrame, height: number, width: number): RectangleFace
+	local out: RectangleFace = {
+		Type = "Rectangle" :: "Rectangle",
+		Id = Util.hash3(
+			Util.hashCFrame(center),
+			math.round(width / CONSTANTS.FUZZY_EQ.LENGTH),
+			math.round(height / CONSTANTS.FUZZY_EQ.LENGTH)
+		),
+		Center = center,
+		Height = height,
+		Width = width,
+	}
+	table.freeze(out)
+	return out :: RectangleFace
 end
-function Util.upFromNormal(normal: Vector3, right: Vector3?): Vector3
-	right = right or Util.rightFromNormal(normal)
-	assert(right, `bad right`)
-	local up = right:Cross(-normal)
-	if up:Dot(Vector3.yAxis) >= 0 then
-		return up.Unit
-	else
-		return -up.Unit
+
+function FaceUtil.rightFromNormal(normal: Vector3): Vector3
+	local right = normal:Cross(Vector3.yAxis)
+	-- straight up or down, where every direction is as good
+	if right.Magnitude < CONSTANTS.FUZZY_EQ.EPSILON then
+		right = normal:Cross(Vector3.zAxis)
 	end
-end
-function Util.fixAdjNormals(normal: Vector3, up: Vector3?, right: Vector3?): (Vector3, Vector3)
-	up = up or Util.upFromNormal(normal, right)
-	assert(up, `bad up`)
-	right = right or Util.rightFromNormal(normal)
-	assert(right, `bad right`)
-	up = right:Cross(-normal).Unit
-	right = up:Cross(-normal).Unit
-	return up, right
+	return right.Unit
 end
 
-function Util.getMaxRect(origin: CFrame, points: { Point.Point }): (CFrame, number, number)
-	local minX = math.huge
-	local maxX = 0
-	local minY = 0
-	local maxY = 0
+function FaceUtil.upFromNormal(normal: Vector3, right: Vector3?): Vector3
+	return (right or FaceUtil.rightFromNormal(normal)):Cross(normal).Unit
+end
 
-	for i, point in points do
+-- a right angle between all three, in the order a cframe that looks along the normal has them. right wins if both are given
+function FaceUtil.fixAdjNormals(normal: Vector3, up: Vector3?, right: Vector3?): (Vector3, Vector3)
+	if up and not right then
+		right = normal:Cross(up)
+	end
+	local fixedUp = FaceUtil.upFromNormal(normal, right)
+	return fixedUp, normal:Cross(fixedUp).Unit
+end
+
+-- the smallest rectangle around the points that's turned like the origin: its center, width + height
+function FaceUtil.getMaxRect(origin: CFrame, points: { Point.Point }): (CFrame, number, number)
+	local min: Vector3, max: Vector3 = Vector3.one * math.huge, Vector3.one * -math.huge
+	for _, point in points do
 		local offset = origin:PointToObjectSpace(point.Position)
-		minX = math.min(offset.X, minX)
-		maxX = math.max(offset.X, maxX)
-		minY = math.min(offset.Y, minY)
-		maxY = math.max(offset.Y, maxY)
+		min = min:Min(offset)
+		max = max:Max(offset)
 	end
-
-	local width = maxX - minX
-	local height = maxY - minY
-
-	return origin * CFrame.new(minX + width / 2, minY + height / 2, 0), width, height
+	local size = max - min
+	return origin * CFrame.new((min + max) / 2), size.X, size.Y
 end
-function Util.solveTileScale(tileScale: TileScale, maxRectDim: number): number
-	if tileScale.Type == "Count" then
-		if tileScale.Value <= 0 then return 0 end
-		return maxRectDim / (tileScale.Value + 2)
-	elseif tileScale.Type == "Length" then
-		return tileScale.Value
-	else
-		error(`unsupported type: "{tileScale.Type}"`)
-	end
-end
-function Util.tileRowsByStraightEdgeHits(
-	maxRect: RectangleFace,
-	format: TileFormat,
-	edges: { Line.StraightLine },
+
+function FaceUtil.fit(
+	points: { Point.Point },
 	normal: Vector3,
-	up: Vector3,
-	right: Vector3
+	containmentType: ContainmentType,
+	up: Vector3?,
+	right: Vector3?
+): RectangleFace
+	if containmentType ~= "Rectangle" then
+		error(`unsupported containment type: "{containmentType}"`)
+	end
+	local fixedUp = FaceUtil.fixAdjNormals(normal, up, right)
+	local cf, width, height = FaceUtil.getMaxRect(CFrame.lookAlong(points[1].Position, normal, fixedUp), points)
+	return FaceUtil.newRectangle(cf, height, width)
+end
+
+-- fills a flat, convex outline with rectangles, none of which sticks out. the points go around it in order
+function FaceUtil.tile(
+	points: { Point.Point },
+	normal: Vector3,
+	format: TileFormat,
+	up: Vector3?,
+	right: Vector3?
 ): { RectangleFace }
-	assert(format.Type == "Rows", `expected "Rows", got "{format.Type}"`)
-	local columnWidth = Util.solveTileScale(format.Width, maxRect.Width)
-	if columnWidth <= 0 then
-		return {} -- done :D
+	up, right = FaceUtil.fixAdjNormals(normal, up, right)
+	if format.Type == "Rows" and format.Direction == Enum.FillDirection.Horizontal then
+		-- a row is a column of the same outline turned on its side
+		up, right = right, nil
 	end
-	local halfHeight = maxRect.Height / 2
-	local center = maxRect.Center.Position
-	local cf = CFrame.lookAlong(center, normal, up)
+	local bounds = FaceUtil.fit(points, normal, "Rectangle", up, right)
+	local center, width, height = bounds.Center, bounds.Width, bounds.Height
 
-	local function getHits(pos: Vector3, offset: Vector3): { Vector3 }
-		local line = Line.Straight.new(Point.Vertex.new(pos, normal), Point.Vertex.new(pos + offset, normal))
-		local hits: { Vector3 } = {}
-		for i, edge in edges do
-			local intersection = Line.Straight.intersection(line, edge)
-			if intersection then table.insert(hits, intersection) end
-		end
-		return hits
-	end
-
-	local function solveSlice(offsetX: number): NumberRange?
-		local lineHits = getHits(center + right * offsetX - up * halfHeight, up * maxRect.Height)
-		if #lineHits ~= 2 then
-			if #lineHits < 2 then return nil end
-			local uniquePoints: { Vector3 } = {}
-			for i, hit in lineHits do
-				local allUnique = true
-				for j, v in uniquePoints do
-					if (hit - v).Magnitude < CONSTANTS.FUZZY_EQ.LENGTH then
-						allUnique = false
-						break
-					end
-				end
-				if allUnique then table.insert(uniquePoints, hit) end
-			end
-			if #uniquePoints == 2 then
-				lineHits = uniquePoints
-			else
-				return nil
-			end
-		end
-		local offsetY1 = cf:PointToObjectSpace(lineHits[1]).Y
-		local offsetY2 = cf:PointToObjectSpace(lineHits[2]).Y
-		return NumberRange.new(math.min(offsetY1, offsetY2), math.max(offsetY1, offsetY2))
+	local outline: { Vector2 } = {}
+	for i, point in points do
+		local offset = center:PointToObjectSpace(point.Position)
+		outline[i] = Vector2.new(offset.X, offset.Y)
 	end
 
 	local out: { RectangleFace } = {}
-	do
-		local count = math.floor(maxRect.Width / columnWidth)
-		local actualColumnWidth = maxRect.Width / count
-		local halfWidth = maxRect.Width / 2
-		for i = 0, count - 1 do
-			local xMin = i * actualColumnWidth - halfWidth
-			local yRange1 = solveSlice(xMin) -- or NumberRange.new(-halfHeight,halfHeight)
-			if not yRange1 then continue end
-			local xMax = (i + 1) * actualColumnWidth - halfWidth
-			local yRange2 = solveSlice(xMax) -- or NumberRange.new(-halfHeight,halfHeight)
-			if not yRange2 then continue end
-			local yMin1 = yRange1.Min
-			local yMin2 = yRange2.Min
-			local yMax1 = yRange1.Max
-			local yMax2 = yRange2.Max
-			if format.SnapTo then
-				yMin1 = math.ceil(yMin1 / format.SnapTo) * format.SnapTo
-				yMin2 = math.ceil(yMin2 / format.SnapTo) * format.SnapTo
-				yMax1 = math.floor(yMax1 / format.SnapTo) * format.SnapTo
-				yMax2 = math.floor(yMax2 / format.SnapTo) * format.SnapTo
+	local columnCount = solveCount(outline, width, format.Width)
+	if columnCount <= 0 then
+		return out
+	end
+	local columnWidth = width / columnCount
+	local ranges = getRanges(outline, width, columnCount)
+
+	if format.Type == "Rows" then
+		local snapTo = format.SnapTo
+		for i = 1, columnCount do
+			local column = getColumn(ranges, i)
+			if not column then
+				continue
 			end
-			if yMax1 < yMin2 or yMin1 > yMax2 then continue end
-			local yMin = math.max(yMin1, yMin2)
-
-			local yMax = math.min(yMax1, yMax2)
-
-			local rHeight = yMax - yMin
-			if rHeight < CONSTANTS.FUZZY_EQ.LENGTH then continue end
-			local rWidth = xMax - xMin
-			if rWidth < CONSTANTS.FUZZY_EQ.LENGTH then continue end
-
-			table.insert(
-				out,
-				table.freeze({
-					Type = "Rectangle",
-					Center = Point.Rotated.new(
-						CFrame.fromMatrix(
-							cf.Position + (xMin + rWidth / 2) * right + (yMin + rHeight / 2) * up,
-							cf.XVector,
-							cf.YVector,
-							cf.ZVector
-						)
-					),
-					Height = rHeight,
-					Width = rWidth,
-				} :: RectangleFace) :: RectangleFace
-			)
+			local min, max = column.Min, column.Max
+			if snapTo then
+				-- a multiple it only misses by the noise of floats still counts
+				min = math.ceil(min / snapTo - CONSTANTS.FUZZY_EQ.EPSILON) * snapTo
+				max = math.floor(max / snapTo + CONSTANTS.FUZZY_EQ.EPSILON) * snapTo
+			end
+			if max - min < CONSTANTS.FUZZY_EQ.LENGTH then
+				continue
+			end
+			local offset = CFrame.new((i - 0.5) * columnWidth - width / 2, (min + max) / 2, 0)
+			table.insert(out, FaceUtil.newRectangle(center * offset, max - min, columnWidth))
 		end
-	end
-
-	if format.Width.Type == "Count" and format.Width.Value ~= #out and format.Width.RetryOnceIfNotExact == true then
-		local newFormat = TableUtil.deepCopy(format :: any) :: typeof(format)
-		local newWidth = newFormat.Width :: typeof(format.Width)
-		newWidth.RetryOnceIfNotExact = false
-		local dif = math.abs(format.Width.Value - #out)
-		if format.Width.Value < #out then
-			newWidth.Value -= dif
-			return Util.tileRowsByStraightEdgeHits(maxRect, newFormat, edges, normal, up, right)
-		else
-			newWidth.Value += dif
-			newWidth.Value = math.max(newWidth.Value, 1)
-			return Util.tileRowsByStraightEdgeHits(maxRect, newFormat, edges, normal, up, right)
+	elseif format.Type == "Grid" then
+		local side: { Vector2 } = {}
+		for i, point in outline do
+			side[i] = Vector2.new(point.Y, point.X)
 		end
-	end
-
-	return out
-end
-
-function Util.gridFromRowsAndColumns(
-	cf: CFrame,
-	columns: { RectangleFace },
-	rows: { RectangleFace }
-): {
-	{
-		CFrame: CFrame,
-		Height: number,
-		Width: number,
-	}
-}
-	local out = {}
-
-	for x, column in columns do
-		local colOffset = cf:PointToObjectSpace(column.Center.Position)
-
-		local colXHalfLength = column.Width / 2
-		local colXMin = colOffset.X - colXHalfLength
-		local colXMax = colOffset.X + colXHalfLength
-
-		local xOffset = colOffset.X
-
-		local colYHalfWidth = column.Height / 2
-		local colYMin = colOffset.Y - colYHalfWidth
-		local colYMax = colOffset.Y + colYHalfWidth
-
-		for y, row in rows do
-			local rowYOffset = cf:PointToObjectSpace(row.Center.Position)
-
-			local yOffset = rowYOffset.Y
-
-			local rowYHalfLength = row.Width / 2
-			local rowYMin = rowYOffset.Y - rowYHalfLength
-			local rowYMax = rowYOffset.Y + rowYHalfLength
-
-			local rowXHalfWidth = row.Height / 2
-			local rowXMin = rowYOffset.X - rowXHalfWidth
-			local rowXMax = rowYOffset.X + rowXHalfWidth
-
-			if not (colXMin >= rowXMin and colXMax <= rowXMax) then continue end
-
-			if not (rowYMin >= colYMin and rowYMax <= colYMax) then continue end
-
-			table.insert(out, {
-				CFrame = cf * CFrame.new(xOffset, yOffset, 0),
-				Height = row.Width,
-				Width = column.Width,
-			})
+		local rowCount = solveCount(side, height, format.Height)
+		local rowHeight = height / rowCount
+		for i = 1, columnCount do
+			local column = getColumn(ranges, i)
+			if not column then
+				continue
+			end
+			for j = 1, rowCount do
+				local min = (j - 1) * rowHeight - height / 2
+				if
+					min < column.Min - CONSTANTS.FUZZY_EQ.LENGTH
+					or min + rowHeight > column.Max + CONSTANTS.FUZZY_EQ.LENGTH
+				then
+					continue
+				end
+				local offset = CFrame.new((i - 0.5) * columnWidth - width / 2, min + rowHeight / 2, 0)
+				table.insert(out, FaceUtil.newRectangle(center * offset, rowHeight, columnWidth))
+			end
 		end
+	else
+		error(`unsupported format: "{format.Type}"`)
 	end
 	return out
 end
 
-return Util
+return FaceUtil

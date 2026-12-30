@@ -2,11 +2,10 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
 local FaceUtil = require(script.Parent.Parent.FaceUtil)
-local Util = require(script.Parent.Parent.Util)
 local InstanceCache = require(script.Parent.Parent.InstanceCache)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
 -- Types
 export type RectangleFace = FaceUtil.RectangleFace
 -- Constants
@@ -14,32 +13,33 @@ local CONSTANTS = require(script.Parent.Parent.CONSTANTS)
 -- Variables
 -- References
 -- Private Functions
+-- it's turned some way already, which holds unless it's told otherwise
+local function getUp(face: RectangleFace, up: Vector3?, right: Vector3?): Vector3?
+	return up or (if right then nil else face.Center.UpVector)
+end
 -- Class
 local Rectangle = {}
 
+-- it looks along its normal
 function Rectangle.new(center: CFrame, height: number, width: number): RectangleFace
-	local face = {
-		Type = "Rectangle" :: "Rectangle",
-		Id = Util.cantor3Pair(
-			Util.cantorCFrame(center),
-			math.floor(width / CONSTANTS.FUZZY_EQ.LENGTH),
-			math.floor(height / CONSTANTS.FUZZY_EQ.LENGTH)
-		),
-		Center = center,
-		Height = height,
-		Width = width,
-	}
-	table.freeze(face)
-	return face :: RectangleFace
+	return FaceUtil.newRectangle(center, height, width)
 end
 
-function Rectangle.normal(face: RectangleFace): Vector3 return -face.Center.LookVector end
+function Rectangle.normal(face: RectangleFace): Vector3
+	return face.Center.LookVector
+end
 
-function Rectangle.up(face: RectangleFace): Vector3 return face.Center.UpVector end
+function Rectangle.up(face: RectangleFace): Vector3
+	return face.Center.UpVector
+end
 
-function Rectangle.right(face: RectangleFace): Vector3 return face.Center.RightVector end
+function Rectangle.right(face: RectangleFace): Vector3
+	return face.Center.RightVector
+end
 
-function Rectangle.center(face: RectangleFace): Vector3 return face.Center.Position end
+function Rectangle.center(face: RectangleFace): Vector3
+	return face.Center.Position
+end
 
 function Rectangle.fit(
 	face: RectangleFace,
@@ -47,17 +47,13 @@ function Rectangle.fit(
 	up: Vector3?,
 	right: Vector3?
 ): FaceUtil.Face
-	local normal = Rectangle.normal(face)
-	local center = Rectangle.center(face)
-	up, right = FaceUtil.fixAdjNormals(normal, up or Rectangle.up(face), right or Rectangle.right(face))
-	assert(up and right, `bad normals`)
-	if containmentType == "Rectangle" then
-		local rectCF, width, height =
-			FaceUtil.getMaxRect(CFrame.fromMatrix(center, right, up), Rectangle.vertices(face) :: { Point.Point })
-		return Rectangle.new(rectCF, height, width)
-	else
-		error(`unsupported containment type: "{containmentType}"`)
-	end
+	return FaceUtil.fit(
+		Rectangle.vertices(face) :: { Point.Point },
+		Rectangle.normal(face),
+		containmentType,
+		getUp(face, up, right),
+		right
+	)
 end
 
 function Rectangle.tile(
@@ -66,136 +62,62 @@ function Rectangle.tile(
 	up: Vector3?,
 	right: Vector3?
 ): { FaceUtil.Face }
-	local normal = Rectangle.normal(face)
-	up, right = FaceUtil.fixAdjNormals(normal, up or Rectangle.up(face), right or Rectangle.right(face))
-	assert(up and right, `bad normals`)
-
-	if format.Type == "Rows" then
-		if format.Direction == Enum.FillDirection.Horizontal then
-			local newFormat: FaceUtil.TileFormat = table.clone(format)
-			assert(newFormat.Type == "Rows", `bad type`)
-			newFormat.Direction = Enum.FillDirection.Vertical
-			return Rectangle.tile(face, newFormat, right, up)
-		end
-		local edges = Rectangle.edges(face)
-		local maxRect = Rectangle.fit(face, "Rectangle", up, right)
-		assert(maxRect.Type == "Rectangle", `bad maxRect`)
-		return FaceUtil.tileRowsByStraightEdgeHits(maxRect, format, edges, normal, up, right) :: { FaceUtil.Face }
-	elseif format.Type == "Grid" then
-		local maxRect = Rectangle.fit(face, "Rectangle", up, right)
-		assert(maxRect.Type == "Rectangle", `bad maxRect`)
-
-		assert(format.Type == "Grid", `expected "Grid", got "{format.Type}"`)
-		local columnWidth = FaceUtil.solveTileScale(format.Width, maxRect.Width)
-		if columnWidth <= 0 then
-			return {} -- done :D
-		end
-
-		local rowWidth = FaceUtil.solveTileScale(format.Height, maxRect.Height)
-		if rowWidth <= 0 then
-			return {} -- done :D
-		end
-
-		local columns = Rectangle.tile(face, {
-			Type = "Rows",
-			Width = {
-				Type = "Length" :: "Length",
-				Value = columnWidth,
-			} :: FaceUtil.TileScale,
-			SnapTo = rowWidth,
-			Direction = Enum.FillDirection.Vertical,
-		}, up, right) :: { FaceUtil.RectangleFace }
-		local rows = Rectangle.tile(face, {
-			Type = "Rows",
-			Width = {
-				Type = "Length" :: "Length",
-				Value = rowWidth,
-			} :: FaceUtil.TileScale,
-			SnapTo = columnWidth,
-			Direction = Enum.FillDirection.Horizontal,
-		}, up, right) :: { FaceUtil.RectangleFace }
-
-		local center = maxRect.Center.Position
-		local cf = CFrame.lookAlong(center, normal, up)
-		local out = {}
-
-		for i, solution in FaceUtil.gridFromRowsAndColumns(cf, columns, rows) do
-			table.insert(out, Rectangle.new(solution.CFrame, solution.Height, solution.Width))
-		end
-
-		return out
-	else
-		error(`unsupported format: "{format.Type}"`)
-	end
+	return FaceUtil.tile(
+		Rectangle.vertices(face) :: { Point.Point },
+		Rectangle.normal(face),
+		format,
+		getUp(face, up, right),
+		right
+	) :: { FaceUtil.Face }
 end
 
 function Rectangle.fill(face: RectangleFace, thickness: number?): FaceUtil.FillResult
 	local part = InstanceCache.Class.Part:allocate()
-	part.Size = Vector3.new(face.Width, face.Height, thickness or CONSTANTS.MIN_THICKNESS)
+	local depth = thickness or CONSTANTS.MIN_THICKNESS
+	part.Size = Vector3.new(face.Width, face.Height, depth)
 	return {
-		Parts = {
-			part,
-		},
-		CFrames = {
-			CFrame.fromMatrix(
-				face.Center.Position - face.Center.LookVector * part.Size.Z / 2,
-				face.Center.UpVector:Cross(-face.Center.LookVector),
-				face.Center.UpVector
-			),
-		},
+		Parts = { part },
+		-- behind the face, as those of a triangle are
+		CFrames = { face.Center * CFrame.new(0, 0, depth / 2) },
 	}
 end
 
-function Rectangle.magnitude(face: RectangleFace): number return face.Width * face.Height end
+function Rectangle.magnitude(face: RectangleFace): number
+	return face.Width * face.Height
+end
 
 function Rectangle.isWithin(face: RectangleFace, point: Vector3): boolean
-	local offset = point - face.Center.Position
-	local projUp = math.abs(offset:Dot(face.Center.UpVector))
-	local projRight = math.abs(offset:Dot(face.Center.UpVector:Cross(-face.Center.LookVector)))
-	local projNormal = math.abs(offset:Dot(face.Center.LookVector))
-	return projUp <= face.Height / 2 + CONSTANTS.FUZZY_EQ.LENGTH
-		and projRight <= face.Width / 2 + CONSTANTS.FUZZY_EQ.LENGTH
-		and projNormal < CONSTANTS.FUZZY_EQ.LENGTH
+	local offset = face.Center:PointToObjectSpace(point):Abs()
+	return offset.X <= face.Width / 2 + CONSTANTS.FUZZY_EQ.LENGTH
+		and offset.Y <= face.Height / 2 + CONSTANTS.FUZZY_EQ.LENGTH
+		and offset.Z <= CONSTANTS.FUZZY_EQ.LENGTH
 end
 
 function Rectangle.vertices(face: RectangleFace): { Point.RotatedPoint }
-	local widthVec = (face.Center.UpVector:Cross(-face.Center.LookVector)) * face.Width
-	local heightVec = face.Center.UpVector * face.Height
-	local origin = face.Center.Position - widthVec / 2 - heightVec / 2
+	local x, y = face.Width / 2, face.Height / 2
 	return {
-		Point.Rotated.new(CFrame.fromMatrix(origin, face.Center.XVector, face.Center.YVector, face.Center.ZVector)),
-		Point.Rotated.new(
-			CFrame.fromMatrix(origin + widthVec, face.Center.XVector, face.Center.YVector, face.Center.ZVector)
-		),
-		Point.Rotated.new(
-			CFrame.fromMatrix(
-				origin + widthVec + heightVec,
-				face.Center.XVector,
-				face.Center.YVector,
-				face.Center.ZVector
-			)
-		),
-		Point.Rotated.new(
-			CFrame.fromMatrix(origin + heightVec, face.Center.XVector, face.Center.YVector, face.Center.ZVector)
-		),
+		Point.Rotated.new(face.Center * CFrame.new(-x, -y, 0)),
+		Point.Rotated.new(face.Center * CFrame.new(x, -y, 0)),
+		Point.Rotated.new(face.Center * CFrame.new(x, y, 0)),
+		Point.Rotated.new(face.Center * CFrame.new(-x, y, 0)),
 	}
 end
 
 function Rectangle.edges(face: RectangleFace): { Line.StraightLine }
-	local points = Rectangle.vertices(face)
-	local vert1 = Point.Vertex.new(points[1].Position, points[1].Normal)
-	local vert2 = Point.Vertex.new(points[2].Position, points[2].Normal)
-	local vert3 = Point.Vertex.new(points[3].Position, points[3].Normal)
-	local vert4 = Point.Vertex.new(points[4].Position, points[4].Normal)
-
+	local vertices: { Point.VertexPoint } = {}
+	for i, point in Rectangle.vertices(face) do
+		vertices[i] = Point.Vertex.new(point.Position, point.Normal)
+	end
 	return {
-		Line.Straight.new(vert1, vert2),
-		Line.Straight.new(vert2, vert3),
-		Line.Straight.new(vert3, vert4),
-		Line.Straight.new(vert4, vert1),
+		Line.Straight.new(vertices[1], vertices[2]),
+		Line.Straight.new(vertices[2], vertices[3]),
+		Line.Straight.new(vertices[3], vertices[4]),
+		Line.Straight.new(vertices[4], vertices[1]),
 	}
 end
 
-function Rectangle.hash(face: RectangleFace): string return `FR{face.Id}` end
+function Rectangle.hash(face: RectangleFace): string
+	return `FR{face.Id}`
+end
 
 return Rectangle

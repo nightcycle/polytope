@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # quicker + cheaper than a windows runner. a tool added to rokit.toml has to come with a linux build
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: CompeyDev/setup-rokit@v0.2.1
+      - name: formatting + lint
+        run: sh scripts/ci/lint.sh
+
+  type-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: CompeyDev/setup-rokit@v0.2.1
+      - name: install packages
+        run: sh scripts/build/install-deps.sh
+      - name: type check
+        run: sh scripts/ci/analyze.sh
+
+  # every ui labs story, opened by r-interface: the unit tests run, the visual ones are drawn
+  stories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: CompeyDev/setup-rokit@v0.2.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # r-interface doesn't draw without one, a runner has no graphics card
+      - name: install a graphics driver in software
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers
+      - name: install packages
+        run: sh scripts/build/install-deps.sh
+      - name: open the stories
+        run: node scripts/ci/stories.mjs
+      - name: upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-pictures
+          path: |
+            build/stories/stories/*/render.png
+            build/stories/summary.md
+          if-no-files-found: ignore
+
+  # the stories to play with, one download for each system
+  playable:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        system: [windows-x86_64, linux-x86_64, macos-aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: CompeyDev/setup-rokit@v0.2.1
+      - name: install packages
+        run: sh scripts/build/install-deps.sh
+      - name: put it together
+        env:
+          SYSTEMS: ${{ matrix.system }}
+        run: sh scripts/build/playable.sh
+      - name: upload it
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-stories-${{ matrix.system }}
+          path: build/playable/${{ matrix.system }}
+          if-no-files-found: error

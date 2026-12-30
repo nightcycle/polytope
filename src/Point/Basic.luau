@@ -3,8 +3,8 @@
 -- Packages
 local Draw = require(script.Parent.Parent.Parent.Draw)
 -- Modules
-local PointUtil = require(script.Parent.Parent.PointUtil)
 local ENV = require(script.Parent.Parent.ENV)
+local PointUtil = require(script.Parent.Parent.PointUtil)
 local Util = require(script.Parent.Parent.Util)
 -- Types
 export type BasicPoint = PointUtil.BasicPoint
@@ -19,7 +19,7 @@ local Basic = {}
 function Basic.new(position: Vector3): BasicPoint
 	local out = {
 		Type = "Basic" :: "Basic",
-		Id = Util.cantorV3((position / CONSTANTS.FUZZY_EQ.LENGTH):Floor()),
+		Id = Util.hashV3(position, CONSTANTS.FUZZY_EQ.LENGTH),
 		Position = position,
 	}
 	table.freeze(out)
@@ -29,7 +29,9 @@ function Basic.lerp(a: BasicPoint, b: BasicPoint, alpha: number): BasicPoint
 	return Basic.new(a.Position:Lerp(b.Position, alpha))
 end
 
-function Basic.hash(point: BasicPoint): string return `PB{point.Id}` end
+function Basic.hash(point: BasicPoint): string
+	return `PB{point.Id}`
+end
 
 function Basic.debug(point: BasicPoint): { Instance }
 	local out: { Instance } = {}
@@ -41,7 +43,7 @@ function Basic.debug(point: BasicPoint): { Instance }
 end
 
 function Basic.addMeshVertex(point: BasicPoint, mesh: EditableMesh, origin: CFrame): number
-	return mesh:AddVertex(origin:PointToObjectSpace(point.Position))
+	return mesh:AddVertex((origin:PointToObjectSpace(point.Position)))
 end
 
 return Basic

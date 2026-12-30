@@ -27,9 +27,13 @@ local DEFAULT_ENV: Env = {
 local out: Env = setmetatable({}, {
 	__index = function(_, readableKey: string): any?
 		local k = PREFIX .. readableKey
+		-- _G is how whoever uses the package reaches these from outside of it
+		-- selene: allow(global_usage)
 		local v = _G[k]
 		local dV = rawget(DEFAULT_ENV :: any, readableKey)
-		if dV == nil then error(`Attempt to access undefined key "{readableKey}" in ENV`) end
+		if dV == nil then
+			error(`Attempt to access undefined key "{readableKey}" in ENV`)
+		end
 		if typeof(v) == "string" then
 			if typeof(dV) == "boolean" then
 				if v == "true" then
@@ -57,6 +61,7 @@ local out: Env = setmetatable({}, {
 	__newindex = function(_, readableKey: string, v)
 		local k = PREFIX .. readableKey
 		assert(rawget(DEFAULT_ENV :: any, readableKey) ~= nil, `Attempt to set undefined key "{readableKey}" in ENV`)
+		-- selene: allow(global_usage)
 		_G[k] = v
 	end,
 }) :: any

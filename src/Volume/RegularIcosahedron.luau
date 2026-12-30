@@ -2,11 +2,11 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
 local Face = require(script.Parent.Parent.Face)
-local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
 local Util = require(script.Parent.Parent.Util)
+local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
 -- Types
 export type RegularIcosahedronVolume = VolumeUtil.RegularIcosahedronVolume
 -- Constants
@@ -18,7 +18,9 @@ local CONSTANTS = require(script.Parent.Parent.CONSTANTS)
 local RegularIcosahedron = {}
 
 function RegularIcosahedron.new(cf: CFrame, diameter: number): RegularIcosahedronVolume
-	local function toVertex(p: Vector3) return Point.Vertex.new(p, (p - cf.Position).Unit) end
+	local function toVertex(p: Vector3)
+		return Point.Vertex.new(p, (p - cf.Position).Unit)
+	end
 
 	local phi = (1 + math.sqrt(5)) / 2
 	local circumradius = diameter / 2
@@ -92,7 +94,7 @@ function RegularIcosahedron.new(cf: CFrame, diameter: number): RegularIcosahedro
 
 	local out = {
 		Type = "RegularIcosahedron" :: "RegularIcosahedron",
-		Id = Util.cantorPair(Util.cantorCFrame(cf), math.ceil(diameter / CONSTANTS.FUZZY_EQ.LENGTH)),
+		Id = Util.hashPair(Util.hashCFrame(cf), math.round(diameter / CONSTANTS.FUZZY_EQ.LENGTH)),
 		Center = cf,
 		Diameter = diameter,
 		Vertices = verts,
@@ -119,9 +121,9 @@ function RegularIcosahedron.faces(volume: RegularIcosahedronVolume): { Face.Tria
 end
 
 function RegularIcosahedron.fill(volume: RegularIcosahedronVolume, thickness: number?): VolumeUtil.FillResult
-	local parts: { BasePart } = table.create(6) :: { BasePart }
-	local cfs: { CFrame } = table.create(6) :: { CFrame }
-	for k, v in volume.Faces do
+	local parts: { BasePart } = table.create(#volume.Faces * 2) :: { BasePart }
+	local cfs: { CFrame } = table.create(#volume.Faces * 2) :: { CFrame }
+	for _, v in volume.Faces do
 		local res = Face.Triangle.fill(v, thickness)
 		Util.join(parts, res.Parts)
 		Util.join(cfs, res.CFrames)
@@ -132,9 +134,13 @@ function RegularIcosahedron.fill(volume: RegularIcosahedronVolume, thickness: nu
 	}
 end
 
-function RegularIcosahedron.cframe(volume: RegularIcosahedronVolume): CFrame return volume.Center end
+function RegularIcosahedron.cframe(volume: RegularIcosahedronVolume): CFrame
+	return volume.Center
+end
 
-function RegularIcosahedron.hash(volume: RegularIcosahedronVolume): string return `VR{volume.Id}` end
+function RegularIcosahedron.hash(volume: RegularIcosahedronVolume): string
+	return `VR{volume.Id}`
+end
 
 function RegularIcosahedron.magnitude(volume: RegularIcosahedronVolume): number
 	local R = volume.Diameter / 2
@@ -145,7 +151,7 @@ end
 function RegularIcosahedron.debug(volume: RegularIcosahedronVolume): { Instance }
 	local out: { Instance } = {}
 
-	for i, face in RegularIcosahedron.faces(volume) do
+	for _, face in RegularIcosahedron.faces(volume) do
 		Util.join(out, Face.Any.debug(face))
 	end
 

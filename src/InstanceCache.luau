@@ -19,79 +19,75 @@ export type CacheHandler<V> = {
 -- Variables
 -- References
 -- Private Functions
-function newCache<V>(constructor: () -> V): CacheHandler<V>
+local function destroyAll(instances: { Instance })
+	for _, instance in instances do
+		instance:Destroy()
+	end
+end
+
+local function newCache<V>(constructor: () -> V & Instance): CacheHandler<V>
+	-- ready to be handed out
 	local cache: { V } = {}
-	local borrowed: { V } = {}
-	local recentlyStored: { V } = {}
+	-- handed back, but still where it was last used until process() moves it out of sight
+	local stored: { V } = {}
+	-- by itself, so giving one back doesn't search through all of them
+	local borrowed: { [V]: true } = {}
+
+	local function listBorrowed(): { V }
+		local out: { V } = {}
+		for v in borrowed do
+			table.insert(out, v)
+		end
+		return out
+	end
+
 	local out = {
-		create = function(self: CacheHandler<V>)
+		create = function(_self: CacheHandler<V>): V
 			return constructor()
 		end,
-		allocate = function(self: CacheHandler<V>)
-			local v: V?
-			if #cache > 0 then
-				v = table.remove(cache, 1)
-			else
-				v = constructor()
-			end
-			assert(v ~= nil, `bad cache entry: {v}`)
-			table.insert(borrowed, v)
+		allocate = function(_self: CacheHandler<V>): V
+			local v: V = table.remove(cache) or constructor()
+			borrowed[v] = true
 			return v
 		end,
-		store = function(self: CacheHandler<V>, v: V)
-			table.insert(recentlyStored, v)
+		store = function(_self: CacheHandler<V>, v: V)
+			borrowed[v] = nil
+			table.insert(stored, v)
 		end,
-		remove = function(self: CacheHandler<V>, v: V)
-			pcall(function()
-				local a: any = v
-				a:Destroy()
-			end)
+		remove = function(_self: CacheHandler<V>, v: V)
+			borrowed[v] = nil
+			destroyAll({ v } :: { any })
 		end,
-		borrowed = function(self: CacheHandler<V>): { V }
-			return table.clone(borrowed)
+		borrowed = function(_self: CacheHandler<V>): { V }
+			return listBorrowed()
 		end,
-		cached = function(self: CacheHandler<V>): { V }
+		cached = function(_self: CacheHandler<V>): { V }
 			return table.clone(cache)
 		end,
-		process = function(self: CacheHandler<V>, hideLocation: CFrame): ()
-			local parts = recentlyStored
-			recentlyStored = {}
+		process = function(_self: CacheHandler<V>, hideLocation: CFrame)
+			local parts = stored
+			stored = {}
 			workspace:BulkMoveTo(
 				parts :: { any },
 				table.create(#parts, hideLocation),
 				Enum.BulkMoveMode.FireCFrameChanged
 			)
-			for i, v in parts do
-				table.insert(cache, v)
-			end
+			table.move(parts, 1, #parts, #cache + 1, cache)
 		end,
-		clear = function(self: CacheHandler<V>, includeBorrowed: boolean)
-			do
-				local oldCache = cache
-				cache = {}
-				for i, v in oldCache do
-					pcall(function(...)
-						local a: any = v
-						a:Destroy()
-					end)
-				end
-			end
+		clear = function(_self: CacheHandler<V>, includeBorrowed: boolean)
+			destroyAll(cache :: { any })
+			destroyAll(stored :: { any })
+			cache, stored = {}, {}
 			if includeBorrowed then
-				local oldBorrowed = borrowed
+				destroyAll(listBorrowed() :: { any })
 				borrowed = {}
-				for i, v in oldBorrowed do
-					pcall(function(...)
-						local a: any = v
-						a:Destroy()
-					end)
-				end
 			end
 		end,
-		size = function(self: CacheHandler<V>): number
+		size = function(_self: CacheHandler<V>): number
 			return #cache
 		end,
 	}
-	return out
+	return out :: any
 end
 -- Class
 local Module = {}
@@ -105,13 +101,14 @@ Module.Class.Part = newCache(function(): Part
 end)
 
 function Module.clearAll(includeBorrowed: boolean)
-	for k: string, v: CacheHandler<any> in Module.Class :: any do
-		v:clear(includeBorrowed)
+	for _, handler: CacheHandler<any> in Module.Class :: any do
+		handler:clear(includeBorrowed)
 	end
 end
+
 function Module.processAll(hideLocation: CFrame)
-	for k: string, v: CacheHandler<any> in Module.Class :: any do
-		v:process(hideLocation)
+	for _, handler: CacheHandler<any> in Module.Class :: any do
+		handler:process(hideLocation)
 	end
 end
 

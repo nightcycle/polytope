@@ -4,8 +4,8 @@
 -- Modules
 local Any = require(script.Any)
 local Basic = require(script.Basic)
-local Vertex = require(script.Vertex)
 local Rotated = require(script.Rotated)
+local Vertex = require(script.Vertex)
 -- Types
 export type Point = Any.Point
 export type BasicPoint = Basic.BasicPoint

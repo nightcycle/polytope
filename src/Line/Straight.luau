@@ -3,9 +3,9 @@
 -- Packages
 local Draw = require(script.Parent.Parent.Parent.Draw)
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local LineUtil = require(script.Parent.Parent.LineUtil)
 local ENV = require(script.Parent.Parent.ENV)
+local LineUtil = require(script.Parent.Parent.LineUtil)
+local Point = require(script.Parent.Parent.Point)
 local Util = require(script.Parent.Parent.Util)
 -- Types
 export type StraightLine = LineUtil.StraightLine
@@ -20,7 +20,7 @@ local Straight = {}
 function Straight.new(p1: Point.VertexPoint, p2: Point.VertexPoint): StraightLine
 	local out = {
 		Type = "Straight" :: "Straight",
-		Id = Util.cantorPairUnordered(p1.Id, p2.Id),
+		Id = Util.hashPairUnordered(p1.Id, p2.Id),
 		P1 = p1,
 		P2 = p2,
 		Offset = p2.Position - p1.Position,
@@ -29,7 +29,9 @@ function Straight.new(p1: Point.VertexPoint, p2: Point.VertexPoint): StraightLin
 	return out :: StraightLine
 end
 
-function Straight.magnitude(line: StraightLine): number return line.Offset.Magnitude end
+function Straight.magnitude(line: StraightLine): number
+	return line.Offset.Magnitude
+end
 
 function Straight.closestPoints(
 	a: StraightLine,
@@ -87,20 +89,24 @@ function Straight.closestPoints(
 	local distance = (pointOnA - pointOnB).Magnitude
 
 	return {
-		A = Point.Vertex.new(pointOnA, a.P1.Normal:Lerp(a.P2.Normal, t / r.Magnitude).Unit),
-		B = Point.Vertex.new(pointOnB, b.P1.Normal:Lerp(b.P2.Normal, u / s.Magnitude).Unit),
+		A = Point.Vertex.new(pointOnA, a.P1.Normal:Lerp(a.P2.Normal, t).Unit),
+		B = Point.Vertex.new(pointOnB, b.P1.Normal:Lerp(b.P2.Normal, u).Unit),
 		Distance = distance,
 	}
 end
 
 function Straight.intersection(a: StraightLine, b: StraightLine, epsilon: number?): Vector3?
 	local closestPoints = Straight.closestPoints(a, b)
-	if closestPoints.Distance > (epsilon or CONSTANTS.FUZZY_EQ.LENGTH) then return nil end
+	if closestPoints.Distance > (epsilon or CONSTANTS.FUZZY_EQ.LENGTH) then
+		return nil
+	end
 	-- Return the midpoint of the two closest points
 	return closestPoints.A.Position:Lerp(closestPoints.B.Position, 0.5)
 end
 
-function Straight.hash(line: StraightLine) return `LS{line.Id}` end
+function Straight.hash(line: StraightLine)
+	return `LS{line.Id}`
+end
 
 function Straight.debug(line: StraightLine): { Instance }
 	local out: { Instance } = {}
@@ -108,8 +114,10 @@ function Straight.debug(line: StraightLine): { Instance }
 	Util.join(out, Point.Any.debug(line.P2))
 	if ENV.DEBUG_SHOW_LINES then
 		local newLine = Draw.vector(line.P1.Position, line.Offset)
-		for i, child in newLine:GetDescendants() do
-			if child:IsA("BasePart") then child.Locked = true end
+		for _, child in newLine:GetDescendants() do
+			if child:IsA("BasePart") then
+				child.Locked = true
+			end
 		end
 		table.insert(out, newLine)
 	end
@@ -117,7 +125,8 @@ function Straight.debug(line: StraightLine): { Instance }
 end
 
 function Straight.pointAtOffset(line: StraightLine, offset: number): Vector3
-	return line.P1.Position + line.Offset.Unit * math.clamp(offset, 0, line.Offset.Magnitude)
+	local length = line.Offset.Magnitude
+	return Straight.pointAt(line, if length > 0 then offset / length else 0)
 end
 
 function Straight.pointAt(line: StraightLine, t: number): Vector3

@@ -3,15 +3,15 @@
 -- Packages
 local Draw = require(script.Parent.Parent.Parent.Draw)
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
+local ENV = require(script.Parent.Parent.ENV)
 local FaceUtil = require(script.Parent.Parent.FaceUtil)
-local Util = require(script.Parent.Parent.Util)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
 local Quad = require(script.Parent.Quad)
 local Rectangle = require(script.Parent.Rectangle)
 local RegularNGon = require(script.Parent.RegularNGon)
 local Triangle = require(script.Parent.Triangle)
-local ENV = require(script.Parent.Parent.ENV)
+local Util = require(script.Parent.Parent.Util)
 -- Types
 export type Face = FaceUtil.Face
 -- Constants
@@ -189,20 +189,11 @@ function Any.vertices(face: Face): { Point.Point }
 end
 
 function Any.sharedEdges(a: Face, b: Face): { Line.StraightLine }
-	-- if a.Type == "Triangle" and b.Type == "Triangle" then
-	-- 	return Triangle.sharedEdges(a, b)
-	-- elseif a.Type == "Quad" and b.Type == "Quad" then
-	-- 	return Quad.sharedEdges(a, b)
-	-- elseif a.Type == "Rectangle" and b.Type == "Rectangle" then
-	-- 	return Rectangle.sharedEdges(a, b)
-	-- elseif a.Type == "RegularNGon" and b.Type == "RegularNGon" then
-	-- 	return RegularNGon.sharedEdges(a, b)
-	-- end
 	local aEdges = Any.edges(a)
 	local bEdges = Any.edges(b)
 	local out: { Line.StraightLine } = {}
-	for i, aEdge in aEdges do
-		for j, bEdge in bEdges do
+	for _, aEdge in aEdges do
+		for _, bEdge in bEdges do
 			if aEdge.Id == bEdge.Id then
 				table.insert(out, aEdge)
 				break
@@ -220,23 +211,14 @@ function Any.sharedVertices(
 	A: Point.Point,
 	B: Point.Point,
 } }
-	-- if a.Type == "Triangle" and b.Type == "Triangle" then
-	-- 	return Triangle.sharedVertices(a, b)
-	-- elseif a.Type == "Quad" and b.Type == "Quad" then
-	-- 	return Quad.sharedVertices(a, b)
-	-- elseif a.Type == "Rectangle" and b.Type == "Rectangle" then
-	-- 	return Rectangle.sharedVertices(a, b)
-	-- elseif a.Type == "RegularNGon" and b.Type == "RegularNGon" then
-	-- 	return RegularNGon.sharedVertices(a, b)
-	-- end
 	local aPoints = Any.vertices(a)
 	local bPoints = Any.vertices(b)
 	local out: { [Point.BasicPoint]: {
 		A: Point.Point,
 		B: Point.Point,
 	} } = {}
-	for i, aPoint in aPoints do
-		for j, bPoint in bPoints do
+	for _, aPoint in aPoints do
+		for _, bPoint in bPoints do
 			if includeNormals then
 				if aPoint.Id == bPoint.Id then
 					out[Point.Basic.new(aPoint.Position)] = {
@@ -262,7 +244,7 @@ end
 function Any.debug(face: Face): { Instance }
 	local out: { Instance } = {}
 
-	for i, edge in Any.edges(face) do
+	for _, edge in Any.edges(face) do
 		Util.join(out, Line.Any.debug(edge))
 	end
 
@@ -281,7 +263,7 @@ function Any.debug(face: Face): { Instance }
 		local result = Any.fill(face)
 		Util.join(out :: { any }, result.Parts :: { any })
 		workspace:BulkMoveTo(result.Parts, result.CFrames, Enum.BulkMoveMode.FireCFrameChanged)
-		for i, inst in result.Parts do
+		for _, inst in result.Parts do
 			inst.Parent = workspace.CurrentCamera
 		end
 	end

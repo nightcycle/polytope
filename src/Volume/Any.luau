@@ -3,15 +3,15 @@
 -- Packages
 local Draw = require(script.Parent.Parent.Parent.Draw)
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
-local Face = require(script.Parent.Parent.Face)
-local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
-local Util = require(script.Parent.Parent.Util)
 local Box = require(script.Parent.Box)
-local Icosphere = require(script.Parent.Icosphere)
-local RegularIcosahedron = require(script.Parent.RegularIcosahedron)
 local ENV = require(script.Parent.Parent.ENV)
+local Face = require(script.Parent.Parent.Face)
+local Icosphere = require(script.Parent.Icosphere)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
+local RegularIcosahedron = require(script.Parent.RegularIcosahedron)
+local Util = require(script.Parent.Parent.Util)
+local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
 -- Types
 export type Volume = VolumeUtil.Volume
 -- Constants
@@ -108,7 +108,7 @@ end
 function Any.debug(volume: Volume): { Instance }
 	local out: { Instance } = {}
 
-	for i, edge in Any.edges(volume) do
+	for _, edge in Any.edges(volume) do
 		Util.join(out, Line.Any.debug(edge))
 	end
 
@@ -128,7 +128,7 @@ function Any.debug(volume: Volume): { Instance }
 		local result = Any.fill(volume)
 		Util.join(out :: { any }, result.Parts :: { any })
 		workspace:BulkMoveTo(result.Parts, result.CFrames, Enum.BulkMoveMode.FireCFrameChanged)
-		for i, inst in result.Parts do
+		for _, inst in result.Parts do
 			inst.Parent = workspace.CurrentCamera
 		end
 	end

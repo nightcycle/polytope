@@ -2,12 +2,12 @@
 -- Services
 -- Packages
 -- Modules
-local Point = require(script.Parent.Parent.Point)
-local Line = require(script.Parent.Parent.Line)
 local Face = require(script.Parent.Parent.Face)
-local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
+local Line = require(script.Parent.Parent.Line)
+local Point = require(script.Parent.Parent.Point)
 local RegularIcosahedron = require(script.Parent.RegularIcosahedron)
 local Util = require(script.Parent.Parent.Util)
+local VolumeUtil = require(script.Parent.Parent.VolumeUtil)
 -- Types
 export type IcosphereVolume = VolumeUtil.IcosphereVolume
 export type TriangleFace = Face.TriangleFace
@@ -16,35 +16,18 @@ local CONSTANTS = require(script.Parent.Parent.CONSTANTS)
 -- Variables
 -- References
 -- Private Functions
-
-function getEdgeKey(a: Vector3, b: Vector3): string
-	local ax = math.round(a.X * 1000)
-	local ay = math.round(a.Y * 1000)
-	local az = math.round(a.Z * 1000)
-	local bx = math.round(b.X * 1000)
-	local by = math.round(b.Y * 1000)
-	local bz = math.round(b.Z * 1000)
-
-	local aHash = ax * 1000000 + ay * 1000 + az
-	local bHash = bx * 1000000 + by * 1000 + bz
-
-	if aHash < bHash then
-		return `{aHash}_{bHash}`
-	else
-		return `{bHash}_{aHash}`
-	end
-end
-
-function getMidpoint(
+local function getMidpoint(
 	a: Point.VertexPoint,
 	b: Point.VertexPoint,
 	center: Vector3,
 	radius: number,
-	cache: { [string]: Point.VertexPoint }
+	cache: { [number]: Point.VertexPoint }
 ): Point.VertexPoint
-	local key = getEdgeKey(a.Position, b.Position)
+	local key = Util.hashPairUnordered(a.Id, b.Id)
 	local cached = cache[key]
-	if cached then return cached end
+	if cached then
+		return cached
+	end
 
 	-- Lerp to midpoint then project onto sphere
 	local midPos = a.Position:Lerp(b.Position, 0.5)
@@ -57,8 +40,8 @@ function getMidpoint(
 	return vertex
 end
 
-function subdivide(faces: { TriangleFace }, center: Vector3, radius: number): { TriangleFace }
-	local midpointCache: { [string]: Point.VertexPoint } = {}
+local function subdivide(faces: { TriangleFace }, center: Vector3, radius: number): { TriangleFace }
+	local midpointCache: { [number]: Point.VertexPoint } = {}
 	local newFaces: { TriangleFace } = table.create(#faces * 4) :: { TriangleFace }
 
 	for _, face in faces do
@@ -83,28 +66,29 @@ end
 local Icosphere = {}
 
 function Icosphere.new(center: CFrame, diameter: number, subdivisions: number): IcosphereVolume
-	local volume = RegularIcosahedron.new(center, diameter)
 	local radius = diameter / 2
 
 	-- Start with the 20 icosahedron faces, then subdivide to form an icosphere
-	local faces: { TriangleFace } = RegularIcosahedron.faces(volume)
-	for i = 1, subdivisions do
+	local faces: { TriangleFace } = RegularIcosahedron.faces(RegularIcosahedron.new(center, diameter))
+	for _ = 1, subdivisions do
 		faces = subdivide(faces, center.Position, radius)
 	end
 
-	return {
+	local out: IcosphereVolume = {
 		Type = "Icosphere" :: "Icosphere",
-		Id = Util.cantor3Pair(Util.cantorCFrame(center), math.ceil(diameter / CONSTANTS.FUZZY_EQ.LENGTH), subdivisions),
+		Id = Util.hash3(Util.hashCFrame(center), math.round(diameter / CONSTANTS.FUZZY_EQ.LENGTH), subdivisions),
 		Center = center,
 		Diameter = diameter,
 		Subdivisions = subdivisions,
-		Volume = volume,
 		Faces = faces,
 	}
+	table.freeze(out)
+	table.freeze(out.Faces)
+	return out :: IcosphereVolume
 end
 
-function Icosphere.fill(planet: IcosphereVolume, thickness: number?): VolumeUtil.FillResult
-	local faces = planet.Faces
+function Icosphere.fill(volume: IcosphereVolume, thickness: number?): VolumeUtil.FillResult
+	local faces = volume.Faces
 	local parts: { BasePart } = table.create(#faces * 2) :: { BasePart }
 	local cframes: { CFrame } = table.create(#faces * 2) :: { CFrame }
 
@@ -126,7 +110,9 @@ function Icosphere.edges(volume: IcosphereVolume): { Line.StraightLine }
 	for _, face in volume.Faces do
 		for _, edge in Face.Triangle.edges(face) do
 			local id = edge.Id
-			if map[id] then continue end
+			if map[id] then
+				continue
+			end
 			map[id] = true
 			table.insert(edges, edge)
 		end
@@ -140,7 +126,9 @@ function Icosphere.vertices(volume: IcosphereVolume): { Point.VertexPoint }
 	for _, face in volume.Faces do
 		for _, vertex in Face.Triangle.vertices(face) do
 			local id = vertex.Id
-			if map[id] then continue end
+			if map[id] then
+				continue
+			end
 			map[id] = true
 			table.insert(vertices, vertex)
 		end
@@ -149,20 +137,26 @@ function Icosphere.vertices(volume: IcosphereVolume): { Point.VertexPoint }
 end
 
 function Icosphere.magnitude(volume: IcosphereVolume): number
-	local triangleArea = Face.Triangle.magnitude(volume.Faces[1])
-	local triangleCount = #volume.Faces
-	local r = volume.Diameter / 2
-	local side = math.sqrt(4 * triangleArea / math.sqrt(3))
-	local triCircumradius = side / math.sqrt(3)
-	local apothem = math.sqrt(r ^ 2 - triCircumradius ^ 2)
-	local sliceVolume = (1 / 3) * triangleArea * apothem
-	return sliceVolume * triangleCount
+	-- the faces aren't all as large, so each has its own pyramid down to the center
+	local center = volume.Center.Position
+	local total = 0
+	for _, face in volume.Faces do
+		local a, b, c = face.P1.Position - center, face.P2.Position - center, face.P3.Position - center
+		total += math.abs(a:Dot(b:Cross(c))) / 6
+	end
+	return total
 end
 
-function Icosphere.faces(volume: IcosphereVolume): { Face.TriangleFace } return table.clone(volume.Faces) end
+function Icosphere.faces(volume: IcosphereVolume): { Face.TriangleFace }
+	return table.clone(volume.Faces)
+end
 
-function Icosphere.cframe(volume: IcosphereVolume): CFrame return volume.Center end
+function Icosphere.cframe(volume: IcosphereVolume): CFrame
+	return volume.Center
+end
 
-function Icosphere.hash(volume: IcosphereVolume): string return `VR{volume.Id}` end
+function Icosphere.hash(volume: IcosphereVolume): string
+	return `VI{volume.Id}`
+end
 
 return Icosphere
